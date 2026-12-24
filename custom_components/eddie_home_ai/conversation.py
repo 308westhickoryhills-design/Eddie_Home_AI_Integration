@@ -16,6 +16,8 @@ from homeassistant.helpers.event import async_track_time_interval
 from . import call
 from .tools import (
     DOMAINS,
+    bare_stop,
+    command_text,
     eligible,
     local_metric,
     monitor,
@@ -199,7 +201,8 @@ class Eddie(conversation.ConversationEntity, conversation.AbstractConversationAg
         response = intent.IntentResponse(language=user_input.language)
         cid = chat_log.conversation_id
         text = user_input.text.strip()
-        end = text.lower().rstrip(".!") in (
+        normalized = command_text(text).lower()
+        end = normalized in (
             "stop",
             "goodbye",
             "never mind",
@@ -232,6 +235,13 @@ class Eddie(conversation.ConversationEntity, conversation.AbstractConversationAg
                 metric = local_metric(text)
                 music = None if metric else route_music(text, items, access, area)
                 actions = [] if music or metric else parse(text, items, access, area)
+                if normalized == "stop" and access:
+
+                    def media_state(entity_id):
+                        state = self.hass.states.get(entity_id)
+                        return state.state if state else None
+
+                    actions = bare_stop(items, access, area, media_state)
                 if metric:
 
                     def local_lookup(label):
@@ -306,6 +316,18 @@ class Eddie(conversation.ConversationEntity, conversation.AbstractConversationAg
                             answers.append(state.name + ": " + reading(state))
                         else:
                             if state.state in ("unavailable", "unknown"):
+                                raise ValueError()
+                            if action == "media_stop" and (
+                                entry.platform != "music_assistant"
+                                or not self.hass.services.has_service(
+                                    "media_player", "media_stop"
+                                )
+                                or (
+                                    normalized == "stop"
+                                    and state.state
+                                    not in ("playing", "paused", "buffering")
+                                )
+                            ):
                                 raise ValueError()
                             await self.hass.services.async_call(
                                 state.domain,

@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 ACTIONS = {
     "light": {"turn_on", "turn_off"},
     "fan": {"turn_on", "turn_off"},
-    "media_player": {"media_play", "media_pause"},
+    "media_player": {"media_play", "media_pause", "media_stop"},
     "scene": {"turn_on"},
 }
 DOMAINS = set(ACTIONS) | {"sensor", "binary_sensor", "climate", "weather", "calendar"}
@@ -39,6 +39,7 @@ def validate(item, permission, action, args):
         or not item["control"]
         or not eligible(entity, item["name"])
         or action not in ACTIONS.get(domain, set())
+        or (action == "media_stop" and item.get("platform") != "music_assistant")
     ):
         raise ValueError()
     return entity
@@ -53,6 +54,8 @@ def spoken_confirmation(action, name, target_area, origin_area):
         return "All right, pausing" if here else f"Pausing {name}"
     if action == "media_play":
         return "Picking up where we left off" if here else f"Resuming {name}"
+    if action == "media_stop":
+        return "All right, stopping the music" if here else f"Stopping music on {name}"
     if action == "turn_on":
         return f"Turning on {name}"
     if action == "turn_off":
@@ -92,24 +95,71 @@ def unique_in_room(found, items, area_id):
 _ROOM_MEDIA_NAMES = {"music", "music here", "speaker", "speaker here", "playback"}
 
 
+def approved_room_players(items, access, area_id):
+    if not area_id:
+        return []
+    return [
+        k
+        for k, item in items.items()
+        if item.get("area_id") == area_id
+        and item.get("platform") == "music_assistant"
+        and item.get("available")
+        and item.get("exposed")
+        and item.get("control")
+        and access.get(k) == "control"
+        and item["id"].startswith("media_player.")
+        and eligible(item["id"], item["name"])
+    ]
+
+
+def bare_stop(items, access, area_id, state_of):
+    """Only stop active approved music; otherwise retain conversation-end behavior."""
+    candidates = approved_room_players(items, access, area_id)
+    if len(candidates) != 1:
+        return []
+    key = candidates[0]
+    if state_of(items[key]["id"]) not in ("playing", "paused", "buffering"):
+        return []
+    validate(items[key], access.get(key), "media_stop", {})
+    return [(key, "media_stop")]
+
+
 def parse(text, items, access, area_id=None):
     clean = command_text(text).lower()
     # Exact short transport commands must not reach a language model that
     # could claim to control an entity without actually doing so.
     if clean in ("pause", "resume", "play"):
         clean += " music"
+    if clean in (
+        "kill music",
+        "kill the music",
+        "stop playing music",
+        "stop playing the music",
+        "turn off music",
+        "turn off the music",
+    ):
+        clean = "stop music"
     clean = (
         re.sub(r"^turn (.+) (on|off)$", r"turn \2 \1", clean)
         if not clean.startswith(("turn on ", "turn off "))
         else clean
     )
     match = re.fullmatch(
-        r"(turn on|turn off|play|pause|resume|activate|read|check|what is|what's) (.+)",
+        r"(turn on|turn off|play|pause|resume|stop|activate|read|check|what is|what's) (.+)",
         clean,
     )
     if not match:
         return []
     verb, targets = match.groups()
+    if verb == "stop" and targets.removeprefix("the ") not in _ROOM_MEDIA_NAMES:
+        target_name = targets.removeprefix("the ")
+        if not any(
+            target_name in names(item)
+            and item.get("platform") == "music_assistant"
+            and item["id"].startswith("media_player.")
+            for item in items.values()
+        ):
+            return []
     action = {
         "turn on": "turn_on",
         "turn off": "turn_off",
@@ -117,25 +167,20 @@ def parse(text, items, access, area_id=None):
         "play": "media_play",
         "resume": "media_play",
         "pause": "media_pause",
+        "stop": "media_stop",
     }.get(verb, "read")
     result = []
     for name in targets.split(" and "):
         name = name.strip().removeprefix("the ")
-        if action in ("media_play", "media_pause") and name in _ROOM_MEDIA_NAMES:
+        if (
+            action in ("media_play", "media_pause", "media_stop")
+            and name in _ROOM_MEDIA_NAMES
+        ):
             # Generic transport commands always mean this registered room.
             # Never follow an alias like "music" to another room.
             if not area_id:
                 raise ValueError()
-            found = [
-                k
-                for k, item in items.items()
-                if item.get("area_id") == area_id
-                and item.get("platform") == "music_assistant"
-                and item.get("available")
-                and item.get("exposed")
-                and item.get("control")
-                and access.get(k) == "control"
-            ]
+            found = approved_room_players(items, access, area_id)
         else:
             found = unique_in_room(
                 [k for k, i in items.items() if name in names(i)], items, area_id
