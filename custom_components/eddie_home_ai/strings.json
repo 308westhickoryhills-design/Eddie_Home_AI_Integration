@@ -1,0 +1,38 @@
+{
+  "title": "Eddie Home AI",
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect Eddie",
+        "description": "Open Eddie Home AI → Diagnostics for the pairing token. Use the app hostname shown in Home Assistant.",
+        "data": {
+          "host": "App hostname",
+          "token": "Pairing token"
+        }
+      },
+      "reconfigure": {
+        "title": "Reconnect Eddie",
+        "data": {
+          "host": "App hostname",
+          "token": "Pairing token"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Check app hostname, pairing token and app status."
+    },
+    "abort": {
+      "single_instance_allowed": "Eddie is already connected.",
+      "reconfigure_successful": "Reconnected."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "data": {
+          "local": "Enable approved local household commands"
+        }
+      }
+    }
+  }
+}

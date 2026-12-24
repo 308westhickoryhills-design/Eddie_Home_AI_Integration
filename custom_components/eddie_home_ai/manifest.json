@@ -1,0 +1,16 @@
+{
+  "domain": "eddie_home_ai",
+  "name": "Eddie Home AI",
+  "version": "0.1.1",
+  "documentation": "https://github.com/308westhickoryhills-design/Eddie_Home_AI_Integration",
+  "codeowners": [],
+  "config_flow": true,
+  "single_config_entry": true,
+  "dependencies": [
+    "conversation",
+    "assist_pipeline"
+  ],
+  "iot_class": "local_push",
+  "integration_type": "service",
+  "issue_tracker": "https://github.com/308westhickoryhills-design/Eddie_Home_AI_Integration/issues"
+}
