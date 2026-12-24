@@ -63,6 +63,69 @@ def spoken_confirmation(action, name, target_area, origin_area):
     raise ValueError()
 
 
+# All TV operations are typed and limited to common Home Assistant media-player actions.
+TV_ACTIONS = {
+    "tv_on": ("turn_on", {}, "TURN_ON", "Turning on the TV"),
+    "tv_off": ("turn_off", {}, "TURN_OFF", "Turning off the TV"),
+    "tv_up": ("volume_up", {}, "VOLUME_STEP", "Turning the TV up"),
+    "tv_down": ("volume_down", {}, "VOLUME_STEP", "Turning the TV down"),
+    "tv_mute": (
+        "volume_mute",
+        {"is_volume_muted": True},
+        "VOLUME_MUTE",
+        "Muting the TV",
+    ),
+    "tv_unmute": (
+        "volume_mute",
+        {"is_volume_muted": False},
+        "VOLUME_MUTE",
+        "Unmuting the TV",
+    ),
+    "tv_pause": ("media_pause", {}, "PAUSE", "Pausing the TV"),
+    "tv_resume": ("media_play", {}, "PLAY", "Resuming the TV"),
+}
+_TV_PLATFORMS = {
+    "androidtv",
+    "androidtv_remote",
+    "adb_mdns",
+    "fire_tv",
+    "webostv",
+    "samsungtv",
+    "braviatv",
+    "roku",
+}
+
+
+def tv_target(items, access, area_id, action):
+    if not area_id or action not in TV_ACTIONS:
+        raise ValueError()
+    found = [
+        key
+        for key, item in items.items()
+        if item.get("area_id") == area_id
+        and item.get("available")
+        and item.get("exposed")
+        and item.get("control")
+        and access.get(key) == "control"
+        and item["id"].startswith("media_player.")
+        and item.get("platform") != "music_assistant"
+        and (
+            item.get("kind") == "tv"
+            or (
+                item.get("platform") in _TV_PLATFORMS
+                and item.get("kind") not in ("speaker", "receiver", "projector")
+            )
+        )
+        and eligible(item["id"], item["name"])
+    ]
+    if len(found) != 1:
+        raise ValueError()
+    key = found[0]
+    item = items[key]
+    validate(item, access.get(key), "read", {})
+    return key, TV_ACTIONS[action]
+
+
 def command_text(text):
     # Common harmless wake-word transcription prefixes; never fuzzy-match devices.
     text = text.strip().rstrip("?.!").replace("Ã¢â‚¬â„¢", "'")

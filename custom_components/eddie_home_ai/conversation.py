@@ -5,6 +5,7 @@ from datetime import timedelta
 from homeassistant.components import conversation
 from homeassistant.components.assist_pipeline import pipeline
 from homeassistant.components.homeassistant.exposed_entities import async_should_expose
+from homeassistant.components.media_player.const import MediaPlayerEntityFeature
 from homeassistant.helpers import (
     area_registry,
     device_registry,
@@ -14,6 +15,7 @@ from homeassistant.helpers import (
 from homeassistant.helpers.event import async_track_time_interval
 
 from . import call
+from .phrases import resolve
 from .tools import (
     DOMAINS,
     bare_stop,
@@ -26,6 +28,7 @@ from .tools import (
     reading,
     route_music,
     spoken_confirmation,
+    tv_target,
     validate,
     validate_music,
 )
@@ -41,7 +44,7 @@ def snapshot(hass, access):
     registry = entity_registry.async_get(hass)
     devices = device_registry.async_get(hass)
     areas = area_registry.async_get(hass)
-    data = {"entities": {}, "sats": {}, "stt": [], "tts": []}
+    data = {"entities": {}, "sats": {}, "stt": [], "tts": [], "phrase_support": True}
     selectors = {}
     for state in hass.states.async_all():
         domain = state.domain
@@ -233,8 +236,29 @@ class Eddie(conversation.ConversationEntity, conversation.AbstractConversationAg
                     inventory["sats"], user_input.device_id, user_input.satellite_id
                 )
                 metric = local_metric(text)
-                music = None if metric else route_music(text, items, access, area)
-                actions = [] if music or metric else parse(text, items, access, area)
+                shortcut = (
+                    None if metric else resolve(text, permissions.get("phrases", {}))
+                )
+                tv = None
+                if shortcut:
+                    kind, value = shortcut
+                    if kind == "metric":
+                        metric = value
+                    elif kind == "tv":
+                        tv = tv_target(items, access, area, value)
+                text_for_route = (
+                    shortcut[1] if shortcut and shortcut[0] == "media" else text
+                )
+                music = (
+                    None
+                    if metric or tv
+                    else route_music(text_for_route, items, access, area)
+                )
+                actions = (
+                    []
+                    if music or metric or tv
+                    else parse(text_for_route, items, access, area)
+                )
                 if normalized == "stop" and access:
 
                     def media_state(entity_id):
@@ -256,7 +280,7 @@ class Eddie(conversation.ConversationEntity, conversation.AbstractConversationAg
                     answer = monitor(
                         metric, local_lookup, permissions.get("capacity", 0)
                     )
-                if music or actions:
+                if music or actions or tv:
                     request = (origin, user_input.context.id, text)
                     if request in self.seen:
                         raise ValueError()
@@ -264,6 +288,36 @@ class Eddie(conversation.ConversationEntity, conversation.AbstractConversationAg
                     if len(self.seen) > 256:
                         self.seen.pop(next(iter(self.seen)))
                     answers = []
+                    if tv:
+                        key, (service, args, feature, reply) = tv
+                        item = items[key]
+                        entity = item["id"]
+                        current = self.hass.states.get(entity)
+                        entry = entity_registry.async_get(self.hass).async_get(entity)
+                        if (
+                            not entry
+                            or entry.id != key
+                            or entry.platform != item["platform"]
+                            or not current
+                            or current.state in ("unavailable", "unknown")
+                            or not async_should_expose(
+                                self.hass, "conversation", entity
+                            )
+                            or not current.attributes.get("supported_features", 0)
+                            & getattr(MediaPlayerEntityFeature, feature)
+                            or not self.hass.services.has_service(
+                                "media_player", service
+                            )
+                        ):
+                            raise ValueError()
+                        await self.hass.services.async_call(
+                            "media_player",
+                            service,
+                            {"entity_id": entity, **args},
+                            blocking=True,
+                            context=user_input.context,
+                        )
+                        answers.append(reply)
                     if music:
                         key, args = music
                         entity = validate_music(items[key], access.get(key), args)
@@ -342,7 +396,7 @@ class Eddie(conversation.ConversationEntity, conversation.AbstractConversationAg
                                 )
                             )
                     answer = ". ".join(answers)
-            if not metric and not music and not actions:
+            if not metric and not music and not actions and not tv:
                 result = await call(
                     self.hass,
                     self.entry.data,
