@@ -46,7 +46,7 @@ def validate(item, permission, action, args):
 
 def command_text(text):
     # Common harmless wake-word transcription prefixes; never fuzzy-match devices.
-    text = text.strip().rstrip("?.!").replace("’", "'")
+    text = text.strip().rstrip("?.!").replace("â€™", "'")
     return re.sub(
         r"^(?:please|so|accept|alexa)[, ]+", "", text, count=1, flags=re.I
     ).strip()
@@ -54,7 +54,7 @@ def command_text(text):
 
 def names(item):
     return {
-        str(n).strip().replace("’", "'").lower()
+        str(n).strip().replace("â€™", "'").lower()
         for n in [
             item["name"],
             item["id"],
@@ -73,8 +73,15 @@ def unique_in_room(found, items, area_id):
     return found
 
 
+_ROOM_MEDIA_NAMES = {"music", "music here", "speaker", "speaker here", "playback"}
+
+
 def parse(text, items, access, area_id=None):
     clean = command_text(text).lower()
+    # Exact short transport commands must not reach a language model that
+    # could claim to control an entity without actually doing so.
+    if clean in ("pause", "resume", "play"):
+        clean += " music"
     clean = (
         re.sub(r"^turn (.+) (on|off)$", r"turn \2 \1", clean)
         if not clean.startswith(("turn on ", "turn off "))
@@ -98,15 +105,11 @@ def parse(text, items, access, area_id=None):
     result = []
     for name in targets.split(" and "):
         name = name.strip().removeprefix("the ")
-        found = unique_in_room(
-            [k for k, i in items.items() if name in names(i)], items, area_id
-        )
-        if (
-            not found
-            and action in ("media_play", "media_pause")
-            and name in ("music", "music here", "speaker", "speaker here")
-            and area_id
-        ):
+        if action in ("media_play", "media_pause") and name in _ROOM_MEDIA_NAMES:
+            # Generic transport commands always mean this registered room.
+            # Never follow an alias like "music" to another room.
+            if not area_id:
+                raise ValueError()
             found = [
                 k
                 for k, item in items.items()
@@ -117,6 +120,10 @@ def parse(text, items, access, area_id=None):
                 and item.get("control")
                 and access.get(k) == "control"
             ]
+        else:
+            found = unique_in_room(
+                [k for k, i in items.items() if name in names(i)], items, area_id
+            )
         if (
             not found
             and action == "read"
@@ -216,7 +223,7 @@ def route_music(text, items, access, area_id=None):
         return None
     query = match[1].strip()
     lower = query.lower()
-    if lower in ("music", "music here", "speaker", "speaker here") or any(
+    if lower.removeprefix("the ") in _ROOM_MEDIA_NAMES or any(
         lower in names(item) for item in items.values()
     ):
         return None
@@ -231,7 +238,7 @@ def route_music(text, items, access, area_id=None):
     addresses = {}
     for key, item in media.items():
         for label in names(item) | (
-            {item["area"].lower().replace("’", "'")} if item.get("area") else set()
+            {item["area"].lower().replace("â€™", "'")} if item.get("area") else set()
         ):
             if label:
                 addresses.setdefault(label, set()).add(key)
@@ -387,8 +394,8 @@ UNITS = {
     "Battery power": {"W", "kW"},
     "Battery charge": {"%"},
     "Humidity": {"%"},
-    "Freezer": {"°C", "°F"},
-    "Temperature": {"°C", "°F"},
+    "Freezer": {"Â°C", "Â°F"},
+    "Temperature": {"Â°C", "Â°F"},
 }
 
 
