@@ -16,6 +16,7 @@ from homeassistant.helpers.event import async_track_time_interval
 
 from . import call
 from .phrases import resolve
+from .rooms import RoomRuntime, grouped
 from .tools import (
     DOMAINS,
     bare_stop,
@@ -44,7 +45,14 @@ def snapshot(hass, access):
     registry = entity_registry.async_get(hass)
     devices = device_registry.async_get(hass)
     areas = area_registry.async_get(hass)
-    data = {"entities": {}, "sats": {}, "stt": [], "tts": [], "phrase_support": True}
+    data = {
+        "entities": {},
+        "sats": {},
+        "stt": [],
+        "tts": [],
+        "phrase_support": True,
+        "room_support": True,
+    }
     selectors = {}
     for state in hass.states.async_all():
         domain = state.domain
@@ -91,6 +99,9 @@ def snapshot(hass, access):
             unit=state.attributes.get("unit_of_measurement", ""),
             kind=state.attributes.get("device_class", ""),
             model=device.model if device else "",
+            device=e.device_id,
+            features=state.attributes.get("supported_features", 0),
+            group=grouped(state, e.platform),
         )
         if exposed and access.get(e.id) in ("read", "control"):
             try:
@@ -124,6 +135,7 @@ class Eddie(conversation.ConversationEntity, conversation.AbstractConversationAg
         self.syncing = False
         self.lock = asyncio.Lock()
         self.seen = {}
+        self.rooms = None
 
     @property
     def supported_languages(self):
@@ -132,6 +144,8 @@ class Eddie(conversation.ConversationEntity, conversation.AbstractConversationAg
     async def async_added_to_hass(self):
         await super().async_added_to_hass()
         conversation.async_set_agent(self.hass, self.entry, self)
+        self.rooms = RoomRuntime(self, snapshot, call)
+        self.rooms.start()
         self.async_on_remove(
             async_track_time_interval(self.hass, self.sync, timedelta(seconds=25))
         )
@@ -140,8 +154,20 @@ class Eddie(conversation.ConversationEntity, conversation.AbstractConversationAg
         )
 
     async def async_will_remove_from_hass(self):
+        if self.rooms:
+            self.rooms.close()
         conversation.async_unset_agent(self.hass, self.entry)
         await super().async_will_remove_from_hass()
+
+    def room_pipeline_ready(self):
+        found = [
+            p for p in pipeline.async_get_pipelines(self.hass) if p.name == "Eddie"
+        ]
+        return (
+            len(found) == 1
+            and found[0].conversation_engine == self.entity_id
+            and not found[0].prefer_local_intents
+        )
 
     async def sync(self, now):
         if self.syncing:
@@ -150,6 +176,8 @@ class Eddie(conversation.ConversationEntity, conversation.AbstractConversationAg
         try:
             h = self.hass
             data = snapshot(h, self.access)
+            if self.rooms:
+                data["room_status"] = self.rooms.status.copy()
             found = [p for p in pipeline.async_get_pipelines(h) if p.name == "Eddie"]
             good = (
                 len(found) == 1
@@ -170,6 +198,8 @@ class Eddie(conversation.ConversationEntity, conversation.AbstractConversationAg
                     item["ready"] = False
             reply = await call(h, self.entry.data, "sync", **data)
             self.access = reply["access"]
+            if self.rooms:
+                self.rooms.apply_sync(reply, data, good)
             if not found and reply["pipeline"]:
                 stt, tts = reply["pipeline"]
                 if stt in data["stt"] and tts in data["tts"]:
@@ -197,6 +227,8 @@ class Eddie(conversation.ConversationEntity, conversation.AbstractConversationAg
                             )
         except Exception:
             self.access = {}
+            if self.rooms:
+                self.rooms.apply_sync({}, {}, False)
         finally:
             self.syncing = False
 
@@ -205,6 +237,8 @@ class Eddie(conversation.ConversationEntity, conversation.AbstractConversationAg
         cid = chat_log.conversation_id
         text = user_input.text.strip()
         normalized = command_text(text).lower()
+        if self.rooms:
+            self.rooms.cancel_music(normalized)
         end = normalized in (
             "stop",
             "goodbye",
@@ -242,6 +276,8 @@ class Eddie(conversation.ConversationEntity, conversation.AbstractConversationAg
                 tv = None
                 if shortcut:
                     kind, value = shortcut
+                    if self.rooms and kind in ("tv", "media"):
+                        self.rooms.cancel_music()
                     if kind == "metric":
                         metric = value
                     elif kind == "tv":
@@ -280,6 +316,16 @@ class Eddie(conversation.ConversationEntity, conversation.AbstractConversationAg
                     answer = monitor(
                         metric, local_lookup, permissions.get("capacity", 0)
                     )
+                if self.rooms and (
+                    music
+                    or tv
+                    or any(
+                        items[key]["id"].startswith("media_player.")
+                        and action != "read"
+                        for key, action in actions
+                    )
+                ):
+                    self.rooms.cancel_music()
                 if music or actions or tv:
                     request = (origin, user_input.context.id, text)
                     if request in self.seen:
