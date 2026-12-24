@@ -1,7 +1,7 @@
 {
   "domain": "eddie_home_ai",
   "name": "Eddie Home AI",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "documentation": "https://github.com/308westhickoryhills-design/Eddie_Home_AI_Integration",
   "codeowners": [],
   "config_flow": true,

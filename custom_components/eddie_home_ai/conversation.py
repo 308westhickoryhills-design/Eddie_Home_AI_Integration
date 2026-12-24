@@ -23,6 +23,7 @@ from .tools import (
     parse,
     reading,
     route_music,
+    spoken_confirmation,
     validate,
     validate_music,
 )
@@ -279,7 +280,14 @@ class Eddie(conversation.ConversationEntity, conversation.AbstractConversationAg
                             blocking=True,
                             context=user_input.context,
                         )
-                        answers.append("Sent music request to " + state.name)
+                        answers.append(
+                            spoken_confirmation(
+                                "music_request",
+                                state.name,
+                                items[key].get("area_id"),
+                                area,
+                            )
+                        )
                     for key, action in actions:
                         item = items[key]
                         entity = validate(item, access.get(key), action, {})
@@ -307,7 +315,9 @@ class Eddie(conversation.ConversationEntity, conversation.AbstractConversationAg
                                 context=user_input.context,
                             )
                             answers.append(
-                                "Sent " + action.replace("_", " ") + " to " + state.name
+                                spoken_confirmation(
+                                    action, state.name, item.get("area_id"), area
+                                )
                             )
                     answer = ". ".join(answers)
             if not metric and not music and not actions:

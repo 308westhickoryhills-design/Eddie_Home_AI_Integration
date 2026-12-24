@@ -44,9 +44,25 @@ def validate(item, permission, action, args):
     return entity
 
 
+def spoken_confirmation(action, name, target_area, origin_area):
+    """Short deterministic acknowledgments, not claims of verified playback."""
+    here = bool(origin_area and target_area == origin_area)
+    if action == "music_request":
+        return "You got it. Starting the music" if here else f"Starting music on {name}"
+    if action == "media_pause":
+        return "All right, pausing" if here else f"Pausing {name}"
+    if action == "media_play":
+        return "Picking up where we left off" if here else f"Resuming {name}"
+    if action == "turn_on":
+        return f"Turning on {name}"
+    if action == "turn_off":
+        return f"Turning off {name}"
+    raise ValueError()
+
+
 def command_text(text):
     # Common harmless wake-word transcription prefixes; never fuzzy-match devices.
-    text = text.strip().rstrip("?.!").replace("â€™", "'")
+    text = text.strip().rstrip("?.!").replace("Ã¢â‚¬â„¢", "'")
     return re.sub(
         r"^(?:please|so|accept|alexa)[, ]+", "", text, count=1, flags=re.I
     ).strip()
@@ -54,7 +70,7 @@ def command_text(text):
 
 def names(item):
     return {
-        str(n).strip().replace("â€™", "'").lower()
+        str(n).strip().replace("Ã¢â‚¬â„¢", "'").lower()
         for n in [
             item["name"],
             item["id"],
@@ -238,7 +254,9 @@ def route_music(text, items, access, area_id=None):
     addresses = {}
     for key, item in media.items():
         for label in names(item) | (
-            {item["area"].lower().replace("â€™", "'")} if item.get("area") else set()
+            {item["area"].lower().replace("Ã¢â‚¬â„¢", "'")}
+            if item.get("area")
+            else set()
         ):
             if label:
                 addresses.setdefault(label, set()).add(key)
@@ -394,8 +412,8 @@ UNITS = {
     "Battery power": {"W", "kW"},
     "Battery charge": {"%"},
     "Humidity": {"%"},
-    "Freezer": {"Â°C", "Â°F"},
-    "Temperature": {"Â°C", "Â°F"},
+    "Freezer": {"Ã‚Â°C", "Ã‚Â°F"},
+    "Temperature": {"Ã‚Â°C", "Ã‚Â°F"},
 }
 
 
